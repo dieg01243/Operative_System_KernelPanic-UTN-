@@ -1,0 +1,290 @@
+#ifndef PROTOCOLO_H
+#define PROTOCOLO_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include "commons/collections/list.h"
+#include "commons/log.h"
+#include "commons/string.h"
+#include "conexion.h"
+
+typedef struct
+{
+    int size;
+    void *stream;
+} t_buffer;
+
+typedef enum
+{
+    INTERRUPT_QUANTUM=1,
+    INTERRUPT_PREEMPTION,
+    INTERRUPT_COMPACTATION,
+    INTERRUPT_SYSCALL,
+    INTERRUPT_SEG_FAULT
+} t_motivo_interrupcion;
+
+typedef struct
+{
+    uint32_t PC;
+    uint8_t AX;
+    uint8_t BX;
+    uint8_t CX;
+    uint8_t DX;
+    uint32_t EAX;
+    uint32_t EBX;
+    uint32_t ECX;
+    uint32_t EDX;
+    uint32_t SI;
+    uint32_t DI;
+} t_exec_context;
+
+typedef enum
+{
+
+    /*
+        1. Convención de nombres:
+
+            - KM → Kernel Memory
+            - KS → Kernel Scheduler
+            - SW → Swap
+            - MS → Memory Stick
+            - CPU → CPU
+            - IO → IO
+
+        2. Convencion de formato de opcodes:
+
+            - OP_<ORIGEN><DESTINO><ACCIÓN> // paquete=[dato1,dato2,...]
+
+        3. Sufijos:
+
+            - _RESP → respuesta al pedido del usuario.
+            - _ACK → confirma recepcion.
+            - _DONE → confirma operación finalizada.
+            - _FAIL → la operacion fallo.
+    */
+    OP_INICIAL=1, // para que inicie a partir de 1.
+
+//=== KM <-> CPU ===
+
+    //KM avisa existencia de un MS
+    OP_KM_CPU_NEW_MEMORY_STICK, // paquete = [id, ip, puerto, base_fisica, size_memoria]    
+
+    //KM informa size_maximo de segmento a cpu.
+    OP_KM_CPU_SEGMENT_MAX_SIZE, // paquete = [size_max]
+    //CPU se identifica
+    OP_CPU_KM_CPU_ID_SEND, // envia id del cpu
+
+    //CPU Solicita Contexto
+    OP_CPU_KM_CONTEXT_REQUEST,      // paquete = [PID]
+    OP_KM_CPU_CONTEXT_REQUEST_RESP, // paquete = [ [PC,AX, BX, CX, DX, EAX, EBX, ECX, EDX, SI, DI] ] (todos los registros)
+
+    //CPU Solicita Instruccion - FETCH
+    OP_CPU_KM_INSTR_REQUEST ,  // paquete = [PID,PC]
+    OP_KM_CPU_INSTR_REQUEST_RESP, // paquete  = [instruccion]
+    
+    //CPU envia Contexto actualizado
+    OP_CPU_KM_CONTEXT_UPDATE, // paquete = [pid, PC, AX, BX, CX, DX, EAX, EBX, ECX, EDX, SI, DI]
+
+    //CPU Solicita informacion de Segmento
+    OP_CPU_KM_SEGMENT_REQUEST, // [base, limite]
+    OP_CPU_KM_SEGMENT_REQUEST_RESP,
+
+    // Para ver ESpacio libre, TO DO: preguntar para que es.
+    OP_CPU_KM_GET_FREE,
+    OP_KM_CPU_FREE_RESP,
+
+//=== CPU <-> KS ===
+
+    //CPU se identifica a KS
+    OP_CPU_KS_CPU_ID_SEND,
+
+    //KS envia proceso a ejecutar a CPU - DISPATCH
+    OP_KS_CPU_DISPATCH, //paquete= [pid]
+    
+    //CPU solicita Syscall.
+    OP_CPU_KS_MUTEX_CREATE_REQUEST,
+    OP_CPU_KS_MUTEX_LOCK_REQUEST,
+    OP_CPU_KS_MUTEX_UNLOCK_REQUEST,
+    OP_CPU_KS_MEM_ALLOC_REQUEST,
+    OP_CPU_KS_MEM_FREE_REQUEST,
+    OP_CPU_KS_SLEEP_REQUEST,
+    OP_CPU_KS_STDOUT_REQUEST,
+    OP_CPU_KS_STDIN_REQUEST,
+    OP_CPU_KS_INIT_PROC_REQUEST, // paquete = [programa/nombre_archivo,prioridad, pid_actual]
+    OP_CPU_KS_EXIT_REQUEST,
+    OP_CPU_KS_SEG_FAULT,
+
+    //INTERRUPCIONES
+    OP_CPU_KS_INTERRUPT_SYSCALL,//paquete = [pid] 
+    OP_CPU_KS_INTERRUPT_QUANTUM, //paquete = [pid]
+    OP_KS_CPU_INTERRUPT_PREEMPTION, //paquete=[pid,pid_best]
+    OP_CPU_KS_INTERRUPT_COMPACTATION,//paquete=[pid]
+
+    OP_KS_CPU_INTERRUPT_QUANTUM,//paquete = [pid]
+    OP_CPU_KS_INTERRUPT_PREEMPTION,//paquete=[pid_best]
+    OP_KS_CPU_INTERRUPT_COMPACTATION,//paquete=[]
+
+//=== KS <-> KM ===
+    ///KS Solicita Lectura a KM
+    OP_KS_KM_MEMORY_READ_REQUEST,// paquete = [pid, size_a_leer, dir_fisica].
+    OP_KM_KS_MEMORY_READ_RESP, //paquete = [pid, valor_leido].
+
+    ///KS Solicita Escritura a KM
+    OP_KS_KM_MEMORY_WRITE_REQUEST,//paquete = [pid, texto_a_escribir, dir_fisica]
+    OP_KM_KS_MEMORY_WRITE_DONE, //paquete = [pid]
+
+    //KM notifica nuevo MS
+    OP_KM_KS_NEW_STICK_MEMORY, // paquete = [size_memoria]
+
+    //KM notifica a KS que un MS se desconecto
+    OP_KM_KS_MEMORY_CORRUPTION, // Se desconectó un Memory Stick
+
+    OP_KM_KS_SEG_FAULT,
+    OP_KM_KS_MEMORY_ERROR,
+   
+    //KS solicita creacion de proceso a KM
+    OP_KS_KM_NEW_PROCESS,      // paquete = [pid, path_proceso]
+
+    //KS solicita creacion de Segmento
+    OP_KS_KM_CREATE_SEGMENT_REQUEST, // paquete = [id_segmento, size_segmento, id_proceso]
+    OP_KM_KS_CREATE_SEGMENT_DONE,
+    OP_KM_KS_CREATE_SEGMENT_FAIL,
+
+    //KS solciita liberacion de Segmento
+    OP_KS_KM_FREE_SEGMENT_REQUEST, // paquete = [id_segmento, id_proceso]
+    OP_KM_KS_FREE_SEGMENT_DONE, // paquete = [id_segmento, id_proceso]
+    OP_KM_KS_FREE_SEGMENT_FAIL, // paquete = [id_segmento, id_proceso]
+    OP_KM_KS_DELETE_SEGMENT_RESP,    // paquete = [t_rta_eliminacion_segmento]
+    //KS solicita finalizacion de proceso
+    OP_KS_KM_FINISH_PROCESS_REQUEST, // paquete = [pid]
+    OP_KM_KS_FINISH_PROCESS_RESP,   // paquete = [t_rta_finalizacion_proceso]
+
+    //KS solicita Suspension de proceso
+    OP_KS_KM_SUSPEND_PROCESS_REQUEST,   // paquete = [pid]
+    OP_KM_KS_SUSPEND_PROCESS_FAIL,  // paquete = [pid]
+    OP_KM_KS_SUSPEND_PROCESS_DONE,  // paquete = [pid]
+    OP_KM_KS_SUSPEND_PROCESS_RESP,    // paquete = [t_rta_suspension_proceso]
+
+    //KS solicita Desuspension de proceso
+    OP_KS_KM_UNSUSPEND_PROCESS_REQUEST, // paquete = [pid]
+    OP_KM_KS_UNSUSPEND_PROCESS_FAIL,    // paquete = [pid]
+    OP_KM_KS_UNSUSPEND_PROCESS_DONE,    // paquete = [pid]
+    OP_KM_KS_UNSUSPEND_PROCESS_RESP,    // paquete = [t_rta_desuspension_proceso]
+
+    //Compactacion
+    OP_KM_KS_COMPACTATION_REQUEST,
+    OP_KS_KM_COMPACTATION_READY,
+    OP_KM_KS_COMPACTATION_DONE,
+
+//=== MS GENERICOS - Lectura y Escritura (Tanto de CPU como KM)
+    OP_MS_REGISTER,
+    OP_MS_REGISTER_RESP,// de momento solo para KM
+
+    OP_MS_WRITE_REQUEST,        // paquete = [dir_fisica, size_a_escribir, datos_a_escribir]
+    OP_MS_WRITE_DONE,    // escritura OK
+    OP_MS_WRITE_FAIL,   // escritura fallida
+
+    OP_MS_READ_REQUEST,         // paquete = [dir_fisica, size_a_leer]
+    OP_MS_READ_RESP,    // paquete = [datos_leidos]
+    OP_MS_READ_FAIL,    // lectura fallida
+    
+
+//=== KS <-> SWAP ===
+    OP_SW_KS_SIZE, // paquete = [size_total_swap, size_block_swap]
+
+
+//=== IO <-> Kernel Scheduler ===
+
+    OP_KS_IO_STDIN, //paquete = [pid,tamanio_texto_a_obtener]
+    OP_IO_KS_STDIN_RESP,//paquete = [pid,texto_obtenido]
+
+    OP_KS_IO_STDOUT, //paquete = [pid,texto_a_mostrar]
+    OP_IO_KS_STDOUT_DONE,//paquete = [pid]
+
+    OP_KS_IO_SLEEP, //paquete = [pid, sleep_ms]
+    OP_IO_KS_SLEEP_DONE, //paquete = [pid]
+
+    OP_IO_KS_REGISTER,
+
+//=== SWAP <-> KM ===
+    OP_SW_KM_INIT,            // paquete = [size_block_swap, size_total_swap]
+    OP_KM_SW_LECTURA_BLOQUE,       // paquete = [nro_bloque]
+    OP_SW_KM_LECTURA_BLOQUE_RESP,  // paquete = [datos_bloque]
+    OP_KM_SW_ESCRITURA_BLOQUE,     // paquete = [nro_bloque, datos_bloque]
+    OP_SW_KM_ESCRITURA_BLOQUE_ACK, // paquete = [nro_bloque]
+    OP_SW_KM_SIZE,
+
+
+    OP_KM_CPU_CONTEXT_UPDATE_OK,
+    OP_KM_CPU_CONTEXT_UPDATE_FAIL
+
+
+} op_code;
+
+//=====registros a pasar en sycall STDIN y STDOUT
+typedef enum
+{
+    reg_AX,
+    reg_BX,
+    reg_CX,
+    reg_DX,
+    reg_EAX,
+    reg_EBX,
+    reg_ECX,
+    reg_EDX
+} sycall_registro;
+
+typedef struct
+{
+    op_code codigo_operacion;
+    t_buffer *buffer;
+} t_paquete;
+
+// ---------- funciones básicas ----------
+
+// Lee el código de operación del socket.
+int recibir_cod_op(int socket_cliente);
+
+// Envía un código de operación por el socket.
+int enviar_cod_op(int socket_cliente, int cod_op);
+
+// Envia un código de operación por el socket y retorna el resultado de la operación de envío (cantidad de bytes enviados o -1 en caso de error).
+int enviar_cod_op(int socket, int cod_op);
+
+// Envia un código de operación por el socket y retorna el resultado de la operación de envío (cantidad de bytes enviados o -1 en caso de error).
+int enviar_cod_op(int socket, int cod_op);
+
+// Crea un buffer vacío.
+t_buffer *crear_buffer();
+
+// Crea un paquete con código y buffer.
+t_paquete *crear_paquete(op_code cod_op, t_buffer *buffer);
+
+// Agrega un valor al paquete.
+void agregar_a_paquete(t_paquete *paquete, void *valor, int tamanio);
+
+// Recibe un buffer completo desde el socket.
+t_buffer *recibir_buffer(int conexion);
+
+// Serializa un paquete para envío.
+void *serializar_paquete(t_paquete *paquete);
+
+// Envía un paquete por socket.
+void enviar_paquete(t_paquete *paquete, int conexion);
+
+// Libera un buffer.
+void destruir_buffer(t_buffer *buffer);
+
+// Libera un paquete.
+void destruir_paquete(t_paquete *paquete);
+
+// Recibe un paquete completo desde el socket. Importante hacer despues de recibir el código de operación para saber qué tipo de paquete se espera recibir.
+t_list *recibir_paquete(int socket_cliente);
+
+void *serializar_t_exec_context(t_exec_context *registros);
+
+t_exec_context *deserializar_t_exec_context(void *stream);
+
+#endif
